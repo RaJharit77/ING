@@ -1,0 +1,22 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "builds": [
+    {
+      "src": "ing_project/wsgi.py",
+      "use": "@vercel/python",
+      "config": {
+        "maxLambdaSize": "15mb",
+        "runtime": "python3.12"
+      }
+    }
+  ],
+  "routes": [
+    { "src": "/(.*)", "dest": "ing_project/wsgi.py" }
+  ],
+  "functions": {
+    "ing_project/wsgi.py": {
+      "maxDuration": 60,
+      "memory": 3009
+    }
+  }
+}
