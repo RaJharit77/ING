@@ -1,55 +1,29 @@
 from django import forms
-from django.conf import settings
 
-from .models import TranslationJob
+from engine.languages import AUTO_DETECT, LANGUAGES
 
-LANGUAGES = [
-    ("auto", "Détection automatique"),
-    ("nl", "Néerlandais"),
-    ("fr", "Français"),
-    ("en", "Anglais"),
-    ("de", "Allemand"),
-    ("es", "Espagnol"),
-    ("it", "Italien"),
-    ("pt", "Portugais"),
-]
+SOURCE_CHOICES = [("auto", "Détection automatique")] + sorted(
+    LANGUAGES.items(), key=lambda item: item[1]
+)
+
+SOURCE_CODES = {AUTO_DETECT, *LANGUAGES}
 
 
-class TranslationJobForm(forms.ModelForm):
-    source_lang = forms.ChoiceField(choices=LANGUAGES, initial="auto", label="Langue source")
-    target_lang = forms.ChoiceField(
-        choices=[l for l in LANGUAGES if l[0] != "auto"],
-        initial="fr",
-        label="Langue cible",
+class TranslationForm(forms.Form):
+    document = forms.FileField(
+        label="Document à traduire",
+        widget=forms.ClearableFileInput(attrs={"accept": ".pdf,.docx"}),
     )
-    title = forms.CharField(
-        max_length=255,
-        required=False,
-        label="Titre du document traduit (optionnel)",
-    )
+    source_lang = forms.ChoiceField(choices=SOURCE_CHOICES, initial=AUTO_DETECT, label="Langue source")
 
-    class Meta:
-        model = TranslationJob
-        fields = ["source_file"]
-        labels = {"source_file": "Fichier PDF à traduire"}
-        widgets = {
-            "source_file": forms.ClearableFileInput(attrs={"accept": ".pdf,application/pdf"})
-        }
+    def clean_document(self):
+        document = self.cleaned_data["document"]
+        if not document.name.lower().endswith((".pdf", ".docx")):
+            raise forms.ValidationError("Seuls les fichiers PDF et DOCX sont acceptés.")
+        return document
 
-    def clean_source_file(self):
-        f = self.cleaned_data["source_file"]
-        if f.size > settings.MAX_UPLOAD_SIZE:
-            raise forms.ValidationError(
-                f"Fichier trop volumineux (max {settings.MAX_UPLOAD_SIZE // (1024 * 1024)} Mo)."
-            )
-        if not f.name.lower().endswith(".pdf"):
-            raise forms.ValidationError("Seuls les fichiers PDF sont acceptés.")
-        return f
-
-    def clean(self):
-        cleaned = super().clean()
-        if cleaned.get("source_lang") == cleaned.get("target_lang") != "auto":
-            raise forms.ValidationError(
-                "La langue source et la langue cible doivent être différentes."
-            )
-        return cleaned
+    def clean_source_lang(self):
+        code = self.cleaned_data["source_lang"]
+        if code not in SOURCE_CODES:
+            raise forms.ValidationError("Langue source inconnue.")
+        return code

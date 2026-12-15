@@ -1,185 +1,103 @@
-import io
+import tempfile
+import unittest.mock as mock
 
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import TestCase, TransactionTestCase, override_settings
+from django.test import TestCase, override_settings
 from django.urls import reverse
 
-try:
-    from reportlab.pdfgen import canvas
-except ImportError:  # pragma: no cover
-    canvas = None
+import engine.tests as engine_fixtures
+from engine import LANGUAGES
 
-from .models import TranslationJob
-from .services import _run_job
-from .views import start_job
+from .forms import TranslationForm
 
 
-def make_pdf(text: str = "Goedemorgen, dit is een test.") -> bytes:
-    buf = io.BytesIO()
-    c = canvas.Canvas(buf)
-    c.drawString(72, 750, text)
-    c.save()
-    return buf.getvalue()
+def pdf_upload(name="doc.pdf"):
+    return SimpleUploadedFile(name, engine_fixtures.make_pdf())
 
 
-class FakeTranslator:
-    def __init__(self, *args, **kwargs):
-        pass
-
-    def translate(self, text):
-        return f"[FR] {text}"
+def docx_upload(name="doc.docx"):
+    return SimpleUploadedFile(name, engine_fixtures.make_docx())
 
 
-class TranslationJobFormTests(TestCase):
-    def test_rejects_non_pdf(self):
-        data = {"source_lang": "nl", "target_lang": "fr", "title": ""}
-        files = {"source_file": SimpleUploadedFile("a.txt", b"hello")}
-        from .forms import TranslationJobForm
-
-        form = TranslationJobForm(data, files)
+class TranslationFormTests(TestCase):
+    def test_rejects_unsupported_format(self):
+        form = TranslationForm(
+            {"source_lang": "auto"},
+            {"document": SimpleUploadedFile("doc.txt", b"hello")},
+        )
         self.assertFalse(form.is_valid())
-        self.assertIn("source_file", form.errors)
+        self.assertIn("document", form.errors)
 
-    def test_rejects_same_languages(self):
-        data = {"source_lang": "fr", "target_lang": "fr", "title": ""}
-        files = {"source_file": SimpleUploadedFile("a.pdf", make_pdf())}
-        from .forms import TranslationJobForm
-
-        form = TranslationJobForm(data, files)
-        self.assertFalse(form.is_valid())
-        self.assertIn("__all__", form.errors)
-
-    def test_accepts_valid_pdf(self):
-        data = {"source_lang": "nl", "target_lang": "fr", "title": "Test"}
-        files = {"source_file": SimpleUploadedFile("a.pdf", make_pdf())}
-        from .forms import TranslationJobForm
-
-        form = TranslationJobForm(data, files)
+    def test_accepts_pdf_and_languages(self):
+        form = TranslationForm(
+            {"source_lang": "nl"},
+            {"document": pdf_upload()},
+        )
         self.assertTrue(form.is_valid(), form.errors)
+
+    def test_rejects_unknown_language(self):
+        form = TranslationForm(
+            {"source_lang": "xx"},
+            {"document": pdf_upload()},
+        )
+        self.assertFalse(form.is_valid())
+        self.assertIn("source_lang", form.errors)
 
 
 class HomeViewTests(TestCase):
     def test_get_shows_form(self):
-        resp = self.client.get(reverse("home"))
-        self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, "Traduire")
+        response = self.client.get(reverse("home"))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "Traduire vers le français")
+        self.assertContains(response, "Détection automatique")
 
-    def test_post_creates_job_and_redirects(self):
-        with override_settings():
-            import unittest.mock as mock
+    @override_settings(TRANSLATE_URL=None)
+    def test_post_pdf_returns_translated_file(self):
+        with mock.patch("translator.views.translate_file") as translate:
+            translate.side_effect = _fake_translate
+            response = self.client.post(
+                reverse("home"),
+                {"source_lang": "auto", "document": pdf_upload("rapport.pdf")},
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Content-Type"], "application/pdf")
+        self.assertIn('filename="rapport_fr.pdf"', response["Content-Disposition"])
+        self.assertTrue(b"".join(response.streaming_content).startswith(b"%PDF"))
 
-            with mock.patch.object(
-                __import__("translator.views", fromlist=["start_job"]),
-                "start_job",
-                return_value=None,
-            ):
-                resp = self.client.post(
-                    reverse("home"),
-                    {
-                        "source_lang": "nl",
-                        "target_lang": "fr",
-                        "title": "Mon titre",
-                        "source_file": SimpleUploadedFile("doc.pdf", make_pdf()),
-                    },
-                )
-        self.assertEqual(resp.status_code, 302)
-        self.assertEqual(TranslationJob.objects.count(), 1)
-        job = TranslationJob.objects.first()
-        self.assertEqual(job.status, TranslationJob.Status.PENDING)
-        self.assertEqual(job.original_filename, "doc.pdf")
+    def test_post_docx_returns_translated_file(self):
+        with mock.patch("translator.views.translate_file") as translate:
+            translate.side_effect = _fake_translate
+            response = self.client.post(
+                reverse("home"),
+                {"source_lang": "nl", "document": docx_upload("note.docx")},
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn('filename="note_fr.docx"', response["Content-Disposition"])
 
-
-class RunJobTests(TestCase):
-    def test_run_job_translates_and_builds_pdf(self):
-        import unittest.mock as mock
-
-        job = TranslationJob.objects.create(
-            source_file=SimpleUploadedFile("doc.pdf", make_pdf()),
-            original_filename="doc.pdf",
-            source_lang="nl",
-            target_lang="fr",
-            title="Titre",
+    def test_post_invalid_file_returns_400(self):
+        response = self.client.post(
+            reverse("home"),
+            {"source_lang": "auto", "document": SimpleUploadedFile("x.txt", b"nope")},
         )
-        with mock.patch(
-            "translator.services.LibreTranslateClient", FakeTranslator
-        ):
-            _run_job(job.pk)
+        self.assertEqual(response.status_code, 400)
 
-        job.refresh_from_db()
-        self.assertEqual(job.status, TranslationJob.Status.DONE, job.error_message)
-        self.assertGreaterEqual(job.page_count, 1)
-        self.assertTrue(job.result_file)
-        self.assertTrue(job.result_file.read().startswith(b"%PDF"))
+    def test_translation_error_returns_502(self):
+        with mock.patch("translator.views.translate_file") as translate:
+            from engine import TranslationError
 
-    def test_run_job_error_sets_status(self):
-        import unittest.mock as mock
-
-        job = TranslationJob.objects.create(
-            source_file=SimpleUploadedFile("bad.pdf", b"not a pdf at all"),
-            original_filename="bad.pdf",
-            source_lang="nl",
-            target_lang="fr",
-        )
-        with mock.patch(
-            "translator.services.LibreTranslateClient", FakeTranslator
-        ):
-            _run_job(job.pk)
-
-        job.refresh_from_db()
-        self.assertEqual(job.status, TranslationJob.Status.ERROR)
-        self.assertTrue(job.error_message)
+            translate.side_effect = TranslationError("boom")
+            response = self.client.post(
+                reverse("home"),
+                {"source_lang": "auto", "document": pdf_upload()},
+            )
+        self.assertEqual(response.status_code, 502)
+        self.assertContains(response, "boom", status_code=502)
 
 
-class JobDetailAndDownloadTests(TestCase):
-    def _make_done_job(self):
-        job = TranslationJob.objects.create(
-            source_file=SimpleUploadedFile("doc.pdf", make_pdf()),
-            original_filename="doc.pdf",
-            source_lang="nl",
-            target_lang="fr",
-            status=TranslationJob.Status.DONE,
-        )
-        job.result_file.save(
-            "doc_traduit.pdf", io.BytesIO(make_pdf("Bonjour")), save=True
-        )
-        return job
+def _fake_translate(input_path, output_path, **kwargs):
+    from engine import TranslationResult
 
-    def test_job_detail_done_shows_download(self):
-        job = self._make_done_job()
-        resp = self.client.get(reverse("job_detail", args=[job.pk]))
-        self.assertContains(resp, "Télécharger le PDF traduit")
-
-    def test_download_result(self):
-        job = self._make_done_job()
-        resp = self.client.get(reverse("download_result", args=[job.pk]))
-        self.assertEqual(resp.status_code, 200)
-        self.assertEqual(resp["Content-Type"], "application/pdf")
-
-    def test_download_404_when_not_done(self):
-        job = TranslationJob.objects.create(
-            source_file=SimpleUploadedFile("doc.pdf", make_pdf()),
-            original_filename="doc.pdf",
-            source_lang="nl",
-            target_lang="fr",
-        )
-        resp = self.client.get(reverse("download_result", args=[job.pk]))
-        self.assertEqual(resp.status_code, 404)
-
-
-class StartJobTests(TransactionTestCase):
-    def test_start_job_runs_in_thread(self):
-        import unittest.mock as mock
-
-        job = TranslationJob.objects.create(
-            source_file=SimpleUploadedFile("doc.pdf", make_pdf()),
-            original_filename="doc.pdf",
-            source_lang="nl",
-            target_lang="fr",
-        )
-        with mock.patch(
-            "translator.services.LibreTranslateClient", FakeTranslator
-        ):
-            thread = start_job(job)
-        thread.join(timeout=30)
-        job.refresh_from_db()
-        self.assertEqual(job.status, TranslationJob.Status.DONE, job.error_message)
+    output_format = "pdf" if output_path.endswith(".pdf") else "docx"
+    with open(output_path, "wb") as fh:
+        fh.write(b"%PDF-1.4 translated" if output_format == "pdf" else b"PK translated")
+    return TranslationResult(output_path, output_format, 1, 3)
