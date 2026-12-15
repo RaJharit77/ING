@@ -1,0 +1,26 @@
+{% extends "translator/base.html" %}
+
+{% block content %}
+  <h1>{{ job.original_filename }}</h1>
+  <p>
+    {{ job.source_lang }} → {{ job.target_lang }} ·
+    <span class="badge {{ job.status }}">{{ job.get_status_display }}</span>
+  </p>
+
+  {% if job.page_count %}
+    <p>{{ job.page_count }} page(s), {{ job.block_count }} bloc(s) détecté(s).</p>
+  {% endif %}
+
+  {% if job.status == 'done' %}
+    <p><a class="btn" href="{% url 'download_result' job.pk %}">Télécharger le PDF traduit</a></p>
+  {% elif job.status == 'error' %}
+    <p style="color:#b02a37"><strong>Erreur :</strong> {{ job.error_message }}</p>
+  {% else %}
+    <p id="wait">Traitement en cours, cette page s'actualise automatiquement…</p>
+    <script>
+      setTimeout(() => window.location.reload(), 3000);
+    </script>
+  {% endif %}
+
+  <p><a href="{% url 'home' %}">← Nouvelle traduction</a></p>
+{% endblock %}
