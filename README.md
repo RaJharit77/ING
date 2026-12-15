@@ -1,4 +1,4 @@
-# ING
+# TranslatING
 
 Traduction de documents PDF (néerlandais → français par défaut) via une application web Django.
 
