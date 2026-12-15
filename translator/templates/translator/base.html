@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Traduction de PDF — ING</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 720px; margin: 2rem auto; padding: 0 1rem; color: #222; }
+    h1 { color: #ff6200; }
+    form { background: #f7f7f7; border: 1px solid #ddd; border-radius: 8px; padding: 1.25rem; }
+    label { display: block; margin: 0.75rem 0 0.25rem; font-weight: 600; }
+    input, select { width: 100%; padding: 0.5rem; border: 1px solid #ccc; border-radius: 4px; box-sizing: border-box; }
+    button { margin-top: 1rem; background: #ff6200; color: #fff; border: none; padding: 0.65rem 1.5rem; border-radius: 4px; font-size: 1rem; cursor: pointer; }
+    button:hover { background: #e05600; }
+    ul.jobs { list-style: none; padding: 0; }
+    ul.jobs li { padding: 0.5rem 0; border-bottom: 1px solid #eee; }
+    .badge { display: inline-block; padding: 0.1rem 0.5rem; border-radius: 10px; font-size: 0.8rem; }
+    .badge.pending, .badge.processing { background: #fff3cd; }
+    .badge.done { background: #d4edda; }
+    .badge.error { background: #f8d7da; }
+    a { color: #0b5ed7; }
+  </style>
+</head>
+<body>
+  <h1>Traduction de PDF</h1>
+  {% block content %}{% endblock %}
+</body>
+</html>

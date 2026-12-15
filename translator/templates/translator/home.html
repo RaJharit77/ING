@@ -1,0 +1,24 @@
+{% extends "translator/base.html" %}
+
+{% block content %}
+  <p>Envoyez un PDF, choisissez les langues, et récupérez le PDF traduit.</p>
+
+  <form method="post" enctype="multipart/form-data">
+    {% csrf_token %}
+    {{ form.as_p }}
+    <button type="submit">Traduire</button>
+  </form>
+
+  {% if jobs %}
+    <h2>Travaux récents</h2>
+    <ul class="jobs">
+      {% for job in jobs %}
+        <li>
+          <a href="{% url 'job_detail' job.pk %}">{{ job.original_filename }}</a>
+          ({{ job.source_lang }} → {{ job.target_lang }})
+          <span class="badge {{ job.status }}">{{ job.get_status_display }}</span>
+        </li>
+      {% endfor %}
+    </ul>
+  {% endif %}
+{% endblock %}
